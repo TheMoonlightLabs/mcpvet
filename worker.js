@@ -326,7 +326,7 @@ export function auditMcpPayload(payload, origin = "") {
       );
     }
 
-    // SCH-003: Missing inputSchema or untyped properties
+    // SCH-003: Missing inputSchema, non-object type, untyped properties, or dangling required fields
     if (!tool.inputSchema || typeof tool.inputSchema !== "object") {
       addFinding(
         "SCH-003",
@@ -337,20 +337,48 @@ export function auditMcpPayload(payload, origin = "") {
         "Define an explicit object inputSchema with typed properties and additionalProperties: false.",
         `tools.${name}.inputSchema`
       );
-    } else if (tool.inputSchema.properties && typeof tool.inputSchema.properties === "object") {
-      const untyped = Object.entries(tool.inputSchema.properties)
-        .filter(([, prop]) => !prop || typeof prop !== "object" || (!prop.type && !prop.enum && !prop.anyOf && !prop.oneOf))
-        .map(([k]) => k);
-      if (untyped.length > 0) {
+    } else {
+      if (tool.inputSchema.type !== "object") {
         addFinding(
           "SCH-003",
           "schema",
           "medium",
-          `Untyped input parameters on tool "${name}"`,
-          `Parameters [${untyped.join(", ")}] omit JSON Schema "type", causing cross-agent validation failures.`,
-          "Add explicit JSON Schema types and descriptions for every parameter.",
-          `tools.${name}.inputSchema.properties`
+          `Non-object inputSchema.type on tool "${name}"`,
+          `Tool "${name}" has inputSchema.type="${tool.inputSchema.type ?? "missing"}" instead of "object".`,
+          'Set inputSchema.type to "object" for cross-agent MCP tool compatibility.',
+          `tools.${name}.inputSchema.type`
         );
+      }
+      if (tool.inputSchema.properties && typeof tool.inputSchema.properties === "object") {
+        const untyped = Object.entries(tool.inputSchema.properties)
+          .filter(([, prop]) => !prop || typeof prop !== "object" || (!prop.type && !prop.enum && !prop.anyOf && !prop.oneOf))
+          .map(([k]) => k);
+        if (untyped.length > 0) {
+          addFinding(
+            "SCH-003",
+            "schema",
+            "medium",
+            `Untyped input parameters on tool "${name}"`,
+            `Parameters [${untyped.join(", ")}] omit JSON Schema "type", causing cross-agent validation failures.`,
+            "Add explicit JSON Schema types and descriptions for every parameter.",
+            `tools.${name}.inputSchema.properties`
+          );
+        }
+        if (Array.isArray(tool.inputSchema.required)) {
+          const defined = new Set(Object.keys(tool.inputSchema.properties));
+          const dangling = tool.inputSchema.required.filter((r) => typeof r === "string" && !defined.has(r));
+          if (dangling.length > 0) {
+            addFinding(
+              "SCH-003",
+              "schema",
+              "medium",
+              `Dangling required field(s) on tool "${name}"`,
+              `required lists [${dangling.join(", ")}] which are not defined in inputSchema.properties.`,
+              "Remove undefined names from required or add them to inputSchema.properties.",
+              `tools.${name}.inputSchema.required`
+            );
+          }
+        }
       }
     }
 
