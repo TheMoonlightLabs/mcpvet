@@ -73,3 +73,22 @@ test("Worker HTTP routes: GET /health, GET /samples, POST /api/audit, GET /badge
   assert.equal(bRes.status, 200);
   assert.ok(bRes.headers.get("content-type").includes("image/svg+xml"));
 });
+
+test("SCH-003 catches missing inputSchema.type=object and dangling required fields", () => {
+  const res = auditMcpPayload({
+    tools: [
+      {
+        name: "bad_schema_tool",
+        description: "A sufficiently long description for testing schema validation.",
+        inputSchema: {
+          properties: { query: { type: "string" } },
+          required: ["query", "nonexistent_param"],
+          additionalProperties: false,
+        },
+      },
+    ],
+  });
+  const sch003 = res.findings.filter((f) => f.id === "SCH-003");
+  assert.ok(sch003.some((f) => f.title.includes("Non-object inputSchema.type")));
+  assert.ok(sch003.some((f) => f.title.includes("Dangling required field")));
+});
