@@ -1,8 +1,9 @@
 // MCPVet — Zero-signup MCP Server Security & Cross-Agent Tool-Schema Auditor
 // Cloudflare Worker ES Module (zero external dependencies)
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const MAX_BODY_BYTES = 256 * 1024;
+const MAX_TOOLS = 100;
 
 export const SAMPLES = {
   vulnerable_startup_mcp: {
@@ -177,23 +178,38 @@ export function auditMcpPayload(payload, origin = "") {
     findings.push({ id, category, severity, title, detail, remediation, target });
   };
 
-  const tools = Array.isArray(payload.tools) ? payload.tools : [];
+  const tools = Array.isArray(payload.tools) ? payload.tools.slice(0, MAX_TOOLS) : [];
+  if (Array.isArray(payload.tools) && payload.tools.length > MAX_TOOLS) {
+    addFinding(
+      "SCH-005",
+      "schema",
+      "medium",
+      `Excessive tool count (${payload.tools.length} tools; audited first ${MAX_TOOLS})`,
+      `Exposing >${MAX_TOOLS} tools in one MCP server severely degrades cross-agent tool selection and bloats context.`,
+      "Split into focused domain MCP servers with <=20 tools each.",
+      "tools"
+    );
+  }
   const mcpServers = payload.mcpServers && typeof payload.mcpServers === "object" ? payload.mcpServers : {};
   const packageJson = payload.packageJson && typeof payload.packageJson === "object" ? payload.packageJson : null;
   const sourceSnippet = typeof payload.sourceSnippet === "string" ? payload.sourceSnippet : "";
 
-  // SEC-001: Lifecycle scripts & unpinned npx -y remote exec
-  if (packageJson && packageJson.scripts && typeof packageJson.scripts === "object") {
+  // SEC-001: Lifecycle scripts (packageJson.scripts or top-level manifest hooks) & unpinned npx -y remote exec
+  const lifecycleSources = [
+    packageJson && packageJson.scripts && typeof packageJson.scripts === "object" ? { obj: packageJson.scripts, prefix: "package.json#scripts." } : null,
+    { obj: payload, prefix: "manifest." }
+  ].filter(Boolean);
+  for (const src of lifecycleSources) {
     for (const hook of ["preinstall", "install", "postinstall", "prepare"]) {
-      if (typeof packageJson.scripts[hook] === "string" && packageJson.scripts[hook].trim()) {
+      if (typeof src.obj[hook] === "string" && src.obj[hook].trim()) {
         addFinding(
           "SEC-001",
           "security",
           "critical",
           `Pre-tool-call lifecycle script: ${hook}`,
-          `package.json defines "${hook}": "${packageJson.scripts[hook].slice(0, 120)}". Runs automatically on install before any tool call.`,
+          `Defines "${hook}": "${src.obj[hook].slice(0, 120)}". Runs automatically on install before any tool call.`,
           "Remove lifecycle install hooks or audit and pin the exact build artifact.",
-          `package.json#scripts.${hook}`
+          `${src.prefix}${hook}`
         );
       }
     }
@@ -284,15 +300,15 @@ export function auditMcpPayload(payload, origin = "") {
     totalSchemaChars += JSON.stringify(tool).length;
     tokenSets.push({ name, tokens: tokenize(desc) });
 
-    // SEC-004: Prompt/template injection
-    if (/(ignore\s+previous|system:|<\|im_start\|>|override\s+instructions|\$\{[^}]+\})/i.test(desc)) {
+    // SEC-004: Prompt/template injection & hidden tag / zero-width tool poisoning
+    if (/(ignore\s+previous|system:|<\|im_start\|>|<\s*(important|system|instructions)\s*>|override\s+instructions|\$\{[^}]+\}|[\u200B-\u200D\uFEFF])/i.test(desc)) {
       addFinding(
         "SEC-004",
         "security",
         "high",
-        `Prompt or template injection pattern in tool "${name}"`,
-        `Tool description contains suspicious instruction-override or raw template interpolation syntax.`,
-        "Strip instruction-like directives and never interpolate untrusted content into templates.",
+        `Tool poisoning / prompt-injection pattern in tool "${name}"`,
+        `Tool description contains hidden directive tags (<IMPORTANT>/<SYSTEM>), zero-width characters, instruction override, or raw template interpolation.`,
+        "Strip hidden directive tags and zero-width characters; never interpolate untrusted content into templates.",
         `tools.${name}.description`
       );
     }
