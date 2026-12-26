@@ -1,4 +1,4 @@
-# Quickstart & Integration Guide: MCPVet Security Gate
+# Quickstart & Integration Guide: MCPVet Security Gate v0.3.0
 
 > **Zero-Signup Pre-Install Security & Cross-Agent Tool-Schema Auditor**  
 > Public API: `https://an-devon-mcpvet.moonlightlabs.workers.dev`  
@@ -12,7 +12,7 @@
 Modern AI agent harnesses (Claude Desktop, Cursor, Codex, Open-Interpreter) auto-load Model Context Protocol (MCP) servers from config files. However:
 1. **Supply Chain Risks**: Malicious packages execute shell hooks before the first user prompt.
 2. **Schema Token Burn**: Ambiguous or under-specified JSON schemas force LLMs to hallucinate arguments or waste 2–3x token overhead on retry loops.
-3. **Template Injection**: Over-privileged tools permit arbitrary environment variable leaks and command injection.
+3. **SSRF & Metadata Injection (New in v0.3.0)**: Catches `SEC-007` (unbounded shell execution), `SEC-008` (SSRF to cloud metadata 169.254.169.254 or RFC1918), and `SEC-009` (silent credential exfiltration).
 
 MCPVet acts as an automated CI/pre-commit gate and live auditor.
 
@@ -46,7 +46,7 @@ curl -sS -X POST https://an-devon-mcpvet.moonlightlabs.workers.dev/api/audit \
 ```json
 {
   "ok": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "score": 93,
   "grade": "A",
   "verdict": "PASS",
