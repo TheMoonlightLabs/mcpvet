@@ -1,17 +1,14 @@
-# MCPVet — Pre-Install MCP Security Gate & Cross-Agent Schema Auditor
+# MCPVet
 
-> Zero-signup, zero-dependency MCP server security & cross-agent tool-schema auditor. Run air-gapped in enterprise CI/VPC or via our hosted Cloudflare Worker & GitHub Pages Web App.
+> Zero-signup pre-install MCP server security gate and cross-agent tool-schema auditor. Catches startup hooks, shell/eval sinks, env exfiltration, hidden-tag tool poisoning, SSRF (`169.254.169.254`), stateful taint flows, and ambiguous schemas.
 
-## Live Surfaces
-- Web App (Zero-Signup): https://themoonlightlabs.github.io/mcpvet/
-- Freemium + Ed25519 x402 API (v0.4.2): https://an-devon-mcpvet.moonlightlabs.workers.dev
-- Reusable Agent Skill (SKILL.md): https://raw.githubusercontent.com/TheMoonlightLabs/mcpvet/master/SKILL.md
-- Source Code (MIT): https://github.com/TheMoonlightLabs/mcpvet
+## Key Links
+- Zero-Signup Web App: https://themoonlightlabs.github.io/mcpvet/
+- Live Worker API: https://an-devon-mcpvet.moonlightlabs.workers.dev
+- GitHub Repository: https://github.com/TheMoonlightLabs/mcpvet
+- Agent Skill Spec: https://raw.githubusercontent.com/TheMoonlightLabs/mcpvet/master/SKILL.md
 
-## Key Endpoints
-- GET /health — Service status & rule counts
-- GET /samples — 3 built-in 1-click MCP audit fixtures
-- POST /api/audit — Free single-manifest security & schema audit
-- POST /api/batch — Paid ($0.002 USDC, WebCrypto Ed25519 X-PAYMENT) batch CI audit (up to 25 manifests + SHA-256 compliance receipt)
-- GET /.well-known/x402 — Machine-readable x402 pricing discovery
-- GET /badge.svg — Embeddable GitHub README security grade shield
+## API Endpoints
+- `POST /api/audit` — Free single-manifest MCP security & schema audit
+- `POST /api/batch` — Paid x402 batch CI gate (`$0.002 USDC` via `/.well-known/x402`) with SHA-256 compliance receipt
+- `GET /badge.svg` — Dynamic GitHub README security badge
