@@ -1,6 +1,6 @@
-# Quickstart & Integration Guide: MCPVet Security Gate v0.4.0
+# Quickstart & Integration Guide: MCPVet Security Gate v0.3.0
 
-> **Zero-Signup Pre-Install Security & Cross-Agent Tool-Schema Auditor (Freemium + x402 Monitized)**  
+> **Zero-Signup Pre-Install Security & Cross-Agent Tool-Schema Auditor**  
 > Public API: `https://an-devon-mcpvet.moonlightlabs.workers.dev`  
 > Live Web App: `https://themoonlightlabs.github.io/mcpvet/`  
 > Repo: `https://github.com/TheMoonlightLabs/mcpvet`
@@ -12,14 +12,13 @@
 Modern AI agent harnesses (Claude Desktop, Cursor, Codex, Open-Interpreter) auto-load Model Context Protocol (MCP) servers from config files. However:
 1. **Supply Chain Risks**: Malicious packages execute shell hooks before the first user prompt.
 2. **Schema Token Burn**: Ambiguous or under-specified JSON schemas force LLMs to hallucinate arguments or waste 2–3x token overhead on retry loops.
-3. **SSRF & Metadata Injection**: Catches `SEC-007` (unbounded shell execution), `SEC-008` (SSRF to cloud metadata 169.254.169.254 or RFC1918), and `SEC-009` (silent credential exfiltration).
-4. **Freemium & x402 Monitized CI Audit**: Fast free tier for standard manifests, with sub-cent x402 micro-payment headers for unlimited high-depth rule evaluations.
+3. **SSRF & Metadata Injection (New in v0.3.0)**: Catches `SEC-007` (unbounded shell execution), `SEC-008` (SSRF to cloud metadata 169.254.169.254 or RFC1918), and `SEC-009` (silent credential exfiltration).
 
 MCPVet acts as an automated CI/pre-commit gate and live auditor.
 
 ---
 
-## 2. Quick CLI / Curl Audit (Free Tier)
+## 2. Quick CLI / Curl Audit
 
 Audit any MCP tool manifest or schema JSON:
 
@@ -47,7 +46,7 @@ curl -sS -X POST https://an-devon-mcpvet.moonlightlabs.workers.dev/api/audit \
 ```json
 {
   "ok": true,
-  "version": "0.4.0",
+  "version": "0.3.0",
   "score": 93,
   "grade": "A",
   "verdict": "PASS",
@@ -59,22 +58,7 @@ curl -sS -X POST https://an-devon-mcpvet.moonlightlabs.workers.dev/api/audit \
 
 ---
 
-## 3. High-Depth x402 Micro-Payment Flow (v0.4.0)
-
-For large tool suites (>10 tools) or high-frequency automated CI pipelines, pass an Ed25519 PoP signature in `Authorization: x402 <signature>`:
-
-```bash
-curl -sS -X POST https://an-devon-mcpvet.moonlightlabs.workers.dev/api/audit \
-  -H "Content-Type: application/json" \
-  -H "Authorization: x402 <ed25519_pop_token>" \
-  -d @mcp_tools.json | jq .
-```
-
-Cost: $0.001 USDC via x402 micro-payment rail.
-
----
-
-## 4. Automated CI Integration (GitHub Actions)
+## 3. Automated CI Integration (GitHub Actions)
 
 Add this workflow to your MCP server repository `.github/workflows/mcpvet.yml`:
 
@@ -101,19 +85,16 @@ jobs:
 
 ---
 
-## 5. Node.js & Python SDK Quickstart
+## 4. Node.js & Python SDK Quickstart
 
 ### Node.js (ES Module)
 ```javascript
 import fetch from 'node-fetch';
 
-async function auditMcpManifest(manifest, x402Token = null) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (x402Token) headers['Authorization'] = `x402 ${x402Token}`;
-
+async function auditMcpManifest(manifest) {
   const res = await fetch('https://an-devon-mcpvet.moonlightlabs.workers.dev/api/audit', {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(manifest)
   });
   const report = await res.json();
@@ -126,14 +107,9 @@ async function auditMcpManifest(manifest, x402Token = null) {
 ```python
 import requests
 
-def audit_mcp_tools(tools_json, x402_token=None):
-    headers = {"Content-Type": "application/json"}
-    if x402_token:
-        headers["Authorization"] = f"x402 {x402_token}"
-
+def audit_mcp_tools(tools_json):
     res = requests.post(
         "https://an-devon-mcpvet.moonlightlabs.workers.dev/api/audit",
-        headers=headers,
         json={"tools": tools_json}
     )
     report = res.json()
