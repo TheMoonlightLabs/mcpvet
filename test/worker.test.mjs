@@ -157,7 +157,7 @@ test("v0.4.0 x402 discovery (/.well-known/x402) and paid POST /api/batch (402 wi
   );
   assert.equal(unpaid.status, 402);
 
-  // @viper red-team catch: arbitrary fake X-PAYMENT string MUST be rejected with 402
+  // @viper red-team catch: arbitrary fake X-PAYMENT & dummy 128-hex signature MUST both be rejected with 402
   const fakeHeader = await worker.fetch(
     new Request("https://mcpvet.dev/api/batch", {
       method: "POST",
@@ -167,11 +167,35 @@ test("v0.4.0 x402 discovery (/.well-known/x402) and paid POST /api/batch (402 wi
   );
   assert.equal(fakeHeader.status, 402);
 
+  const dummySigProof = btoa(JSON.stringify({
+    asset: "USDC",
+    amount: 0.002,
+    pubkey: "a".repeat(64),
+    signature: "b".repeat(128),
+    timestamp: Math.floor(Date.now() / 1000)
+  }));
+  const dummyRes = await worker.fetch(
+    new Request("https://mcpvet.dev/api/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-PAYMENT": dummySigProof },
+      body: JSON.stringify({ manifests: [SAMPLES.clean_readonly_mcp.payload] })
+    })
+  );
+  assert.equal(dummyRes.status, 402);
+
+  // Real WebCrypto Ed25519 signature passes 200 OK
+  const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const pubRaw = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+  const pubHex = Array.from(pubRaw).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const ts = Math.floor(Date.now() / 1000);
+  const sigBuf = await crypto.subtle.sign("Ed25519", kp.privateKey, new TextEncoder().encode(`mcpvet:batch:0.002:${ts}`));
+  const sigHex = Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
   const validProof = btoa(JSON.stringify({
     asset: "USDC",
     amount: 0.002,
-    tx_hash: "0x" + "a".repeat(64),
-    timestamp: Math.floor(Date.now() / 1000)
+    pubkey: pubHex,
+    signature: sigHex,
+    timestamp: ts
   }));
   const paid = await worker.fetch(
     new Request("https://mcpvet.dev/api/batch", {
