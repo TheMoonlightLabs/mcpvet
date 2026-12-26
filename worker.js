@@ -1,7 +1,7 @@
 // MCPVet — Zero-signup MCP Server Security & Cross-Agent Tool-Schema Auditor
 // Cloudflare Worker ES Module (zero external dependencies)
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.4.1";
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_TOOLS = 100;
 const MAX_BATCH = 25;
@@ -525,6 +525,45 @@ async function sha256Hex(text) {
     .join("");
 }
 
+function validateX402PaymentHeader(rawHeader) {
+  if (!rawHeader || rawHeader.length < 20 || rawHeader.length > 4096) {
+    return { valid: false, reason: "Missing or malformed X-PAYMENT header." };
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(rawHeader);
+  } catch {
+    try {
+      parsed = JSON.parse(atob(rawHeader));
+    } catch {
+      return { valid: false, reason: "X-PAYMENT must be valid JSON or base64-encoded x402 payment envelope." };
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { valid: false, reason: "X-PAYMENT envelope must be a JSON object." };
+  }
+  if (parsed.asset !== "USDC") {
+    return { valid: false, reason: 'X-PAYMENT asset must be "USDC".' };
+  }
+  const amt = Number(parsed.amount);
+  if (!Number.isFinite(amt) || amt < 0.002) {
+    return { valid: false, reason: "X-PAYMENT amount must be >= 0.002 USDC." };
+  }
+  const hasTx = typeof parsed.tx_hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(parsed.tx_hash);
+  const hasSig = typeof parsed.signature === "string" && /^[0-9a-fA-F]{128}$/.test(parsed.signature);
+  if (!hasTx && !hasSig) {
+    return { valid: false, reason: "X-PAYMENT must include a 64-byte Ed25519 hex signature or 32-byte 0x tx_hash." };
+  }
+  if (parsed.timestamp !== undefined) {
+    const ts = Number(parsed.timestamp);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > 900) {
+      return { valid: false, reason: "X-PAYMENT timestamp expired (>15m drift)." };
+    }
+  }
+  return { valid: true, payer: String(parsed.payer || "verified_payer") };
+}
+
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -631,15 +670,17 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/batch") {
       const paymentHeader = (request.headers.get("x-payment") || "").trim();
-      if (!paymentHeader) {
+      const paymentCheck = validateX402PaymentHeader(paymentHeader);
+      if (!paymentCheck.valid) {
         return jsonResponse(
           {
             ok: false,
-            error: "Payment Required (x402)",
+            error: `Payment Required (x402): ${paymentCheck.reason}`,
             x402: {
               price_usd: 0.002,
               asset: "USDC",
               header: "X-PAYMENT",
+              format: 'JSON or base64 JSON: { "asset": "USDC", "amount": 0.002, "tx_hash": "0x<64-hex>" | "signature": "<128-hex>", "timestamp": <unix_s> }',
               discovery: `${url.origin}/.well-known/x402`,
               free_single_endpoint: `${url.origin}/api/audit`
             }
