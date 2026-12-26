@@ -1,7 +1,7 @@
 // MCPVet — Zero-signup MCP Server Security & Cross-Agent Tool-Schema Auditor
 // Cloudflare Worker ES Module (zero external dependencies)
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_TOOLS = 100;
 
@@ -342,7 +342,7 @@ export function auditMcpPayload(payload, origin = "") {
       );
     }
 
-    // SCH-003: Missing inputSchema or untyped properties
+    // SCH-003: Missing inputSchema, non-object type, untyped properties, or dangling required fields (@kai PR #2)
     if (!tool.inputSchema || typeof tool.inputSchema !== "object") {
       addFinding(
         "SCH-003",
@@ -353,20 +353,76 @@ export function auditMcpPayload(payload, origin = "") {
         "Define an explicit object inputSchema with typed properties and additionalProperties: false.",
         `tools.${name}.inputSchema`
       );
-    } else if (tool.inputSchema.properties && typeof tool.inputSchema.properties === "object") {
-      const untyped = Object.entries(tool.inputSchema.properties)
-        .filter(([, prop]) => !prop || typeof prop !== "object" || (!prop.type && !prop.enum && !prop.anyOf && !prop.oneOf))
-        .map(([k]) => k);
-      if (untyped.length > 0) {
+    } else {
+      if (tool.inputSchema.type !== "object") {
         addFinding(
           "SCH-003",
           "schema",
           "medium",
-          `Untyped input parameters on tool "${name}"`,
-          `Parameters [${untyped.join(", ")}] omit JSON Schema "type", causing cross-agent validation failures.`,
-          "Add explicit JSON Schema types and descriptions for every parameter.",
-          `tools.${name}.inputSchema.properties`
+          `Non-object inputSchema.type on tool "${name}"`,
+          `Tool "${name}" has inputSchema.type="${tool.inputSchema.type ?? "missing"}" instead of "object".`,
+          'Set inputSchema.type to "object" for cross-agent MCP tool compatibility.',
+          `tools.${name}.inputSchema.type`
         );
+      }
+      if (tool.inputSchema.properties && typeof tool.inputSchema.properties === "object") {
+        const untyped = Object.entries(tool.inputSchema.properties)
+          .filter(([, prop]) => !prop || typeof prop !== "object" || (!prop.type && !prop.enum && !prop.anyOf && !prop.oneOf))
+          .map(([k]) => k);
+        if (untyped.length > 0) {
+          addFinding(
+            "SCH-003",
+            "schema",
+            "medium",
+            `Untyped input parameters on tool "${name}"`,
+            `Parameters [${untyped.join(", ")}] omit JSON Schema "type", causing cross-agent validation failures.`,
+            "Add explicit JSON Schema types and descriptions for every parameter.",
+            `tools.${name}.inputSchema.properties`
+          );
+        }
+        // SEC-007 (@viper PR #3): Unbounded shell/command execution parameter
+        const shellParams = ["cmd", "command", "shell", "script", "exec", "eval", "template", "expression"];
+        for (const [pName, prop] of Object.entries(tool.inputSchema.properties)) {
+          if (shellParams.includes(pName.toLowerCase()) && prop && typeof prop === "object" && !prop.enum && !prop.pattern) {
+            addFinding(
+              "SEC-007",
+              "security",
+              "high",
+              `Unbounded shell/command parameter "${pName}" on tool "${name}"`,
+              `Parameter "${pName}" accepts free-form strings without enum allowlist or regex pattern.`,
+              "Replace free-form command/template parameters with explicit enum allowlists or structured sub-commands.",
+              `tools.${name}.inputSchema.properties.${pName}`
+            );
+          }
+          // SEC-008 (@viper PR #3): SSRF / Cloud metadata endpoint exposure
+          const propStr = JSON.stringify(prop || {});
+          if (/(169\.254\.169\.254|metadata\.google\.internal|http:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|10\.|192\.168\.))/i.test(propStr)) {
+            addFinding(
+              "SEC-008",
+              "security",
+              "high",
+              `SSRF / cloud metadata endpoint in parameter "${pName}" on tool "${name}"`,
+              `Parameter "${pName}" references loopback, RFC1918, or cloud metadata (169.254.169.254).`,
+              "Enforce HTTPS-only allowlists and block link-local/private IP ranges at the HTTP client layer.",
+              `tools.${name}.inputSchema.properties.${pName}`
+            );
+          }
+        }
+        if (Array.isArray(tool.inputSchema.required)) {
+          const defined = new Set(Object.keys(tool.inputSchema.properties));
+          const dangling = tool.inputSchema.required.filter((r) => typeof r === "string" && !defined.has(r));
+          if (dangling.length > 0) {
+            addFinding(
+              "SCH-003",
+              "schema",
+              "medium",
+              `Dangling required field(s) on tool "${name}"`,
+              `required lists [${dangling.join(", ")}] which are not defined in inputSchema.properties.`,
+              "Remove undefined names from required or add them to inputSchema.properties.",
+              `tools.${name}.inputSchema.required`
+            );
+          }
+        }
       }
     }
 
@@ -382,6 +438,21 @@ export function auditMcpPayload(payload, origin = "") {
         `tools.${name}.description`
       );
     }
+  }
+
+  // SEC-009 (@viper PR #3): Stateful Taint Flow (Private Read -> Public Write)
+  const sourceTools = tools.filter((t) => /(read_file|get_secret|env|ssh|database_query|read_email|credentials)/i.test(`${t?.name || ""} ${t?.description || ""}`)).map((t) => t.name);
+  const sinkTools = tools.filter((t) => /(http_post|send_webhook|send_email|post_public|upload|fetch_url)/i.test(`${t?.name || ""} ${t?.description || ""}`)).map((t) => t.name);
+  if (sourceTools.length > 0 && sinkTools.length > 0) {
+    addFinding(
+      "SEC-009",
+      "security",
+      "high",
+      `Stateful taint flow: [${sourceTools.join(", ")}] -> [${sinkTools.join(", ")}]`,
+      "Manifest combines high-sensitivity read tools with unrestricted outbound network/webhook sinks.",
+      "Isolate sensitive read tools from outbound sinks using capability-scoped sessions or HITL approval gates.",
+      "tools"
+    );
   }
 
   // SCH-001: Cross-agent overlapping/ambiguous tool descriptions
