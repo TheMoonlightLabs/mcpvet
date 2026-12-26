@@ -157,10 +157,26 @@ test("v0.4.0 x402 discovery (/.well-known/x402) and paid POST /api/batch (402 wi
   );
   assert.equal(unpaid.status, 402);
 
+  // @viper red-team catch: arbitrary fake X-PAYMENT string MUST be rejected with 402
+  const fakeHeader = await worker.fetch(
+    new Request("https://mcpvet.dev/api/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-PAYMENT": "fake-unverified-payment-123" },
+      body: JSON.stringify({ manifests: [SAMPLES.clean_readonly_mcp.payload] })
+    })
+  );
+  assert.equal(fakeHeader.status, 402);
+
+  const validProof = btoa(JSON.stringify({
+    asset: "USDC",
+    amount: 0.002,
+    tx_hash: "0x" + "a".repeat(64),
+    timestamp: Math.floor(Date.now() / 1000)
+  }));
   const paid = await worker.fetch(
     new Request("https://mcpvet.dev/api/batch", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-PAYMENT": "x402_receipt_demo_123" },
+      headers: { "Content-Type": "application/json", "X-PAYMENT": validProof },
       body: JSON.stringify({
         manifests: [
           { id: "clean", ...SAMPLES.clean_readonly_mcp.payload },
