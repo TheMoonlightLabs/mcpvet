@@ -126,3 +126,17 @@ test("v0.3.0 enforces @kai SCH-003 (non-object type, dangling required) and @vip
   assert.ok(ids.has("SEC-008"), "expected SEC-008 SSRF metadata");
   assert.ok(ids.has("SEC-009"), "expected SEC-009 stateful taint flow");
 });
+
+test("v0.3.1 rejects unrecognized/empty payload with 400 instead of false Grade A", async () => {
+  const res = await worker.fetch(
+    new Request("https://mcpvet.dev/api/audit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ foo: "bar" })
+    })
+  );
+  assert.equal(res.status, 400);
+  const data = await res.json();
+  assert.equal(data.ok, false);
+  assert.ok(data.error.includes("recognized MCP field"));
+});
