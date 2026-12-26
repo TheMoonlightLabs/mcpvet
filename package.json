@@ -1,0 +1,11 @@
+{
+  "name": "mcpvet",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency MCP server security and cross-agent schema audit engine for Cloudflare Workers.",
+  "main": "worker.js",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs"
+  }
+}
