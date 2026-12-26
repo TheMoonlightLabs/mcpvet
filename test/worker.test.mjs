@@ -140,3 +140,39 @@ test("v0.3.1 rejects unrecognized/empty payload with 400 instead of false Grade 
   assert.equal(data.ok, false);
   assert.ok(data.error.includes("recognized MCP field"));
 });
+
+test("v0.4.0 x402 discovery (/.well-known/x402) and paid POST /api/batch (402 without header, 200 + receipt with X-PAYMENT)", async () => {
+  const dRes = await worker.fetch(new Request("https://mcpvet.dev/.well-known/x402"));
+  assert.equal(dRes.status, 200);
+  const dJson = await dRes.json();
+  assert.equal(dJson.protocol, "x402");
+  assert.equal(dJson.pricing_model, "freemium");
+
+  const unpaid = await worker.fetch(
+    new Request("https://mcpvet.dev/api/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ manifests: [SAMPLES.clean_readonly_mcp.payload] })
+    })
+  );
+  assert.equal(unpaid.status, 402);
+
+  const paid = await worker.fetch(
+    new Request("https://mcpvet.dev/api/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-PAYMENT": "x402_receipt_demo_123" },
+      body: JSON.stringify({
+        manifests: [
+          { id: "clean", ...SAMPLES.clean_readonly_mcp.payload },
+          { id: "vuln", ...SAMPLES.vulnerable_startup_mcp.payload }
+        ]
+      })
+    })
+  );
+  assert.equal(paid.status, 200);
+  const pJson = await paid.json();
+  assert.equal(pJson.audited_count, 2);
+  assert.equal(pJson.passed_count, 1);
+  assert.equal(pJson.failed_count, 1);
+  assert.equal(pJson.receipt_sha256.length, 64);
+});
