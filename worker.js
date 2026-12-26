@@ -1,9 +1,10 @@
 // MCPVet — Zero-signup MCP Server Security & Cross-Agent Tool-Schema Auditor
 // Cloudflare Worker ES Module (zero external dependencies)
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.4.0";
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_TOOLS = 100;
+const MAX_BATCH = 25;
 
 export const SAMPLES = {
   vulnerable_startup_mcp: {
@@ -513,15 +514,24 @@ export function auditMcpPayload(payload, origin = "") {
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type"
+  "Access-Control-Allow-Headers": "Content-Type, X-PAYMENT"
 };
 
-function jsonResponse(data, status = 200) {
+async function sha256Hex(text) {
+  const buf = new TextEncoder().encode(text);
+  const hash = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(hash))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      ...CORS_HEADERS
+      ...CORS_HEADERS,
+      ...extraHeaders
     }
   });
 }
@@ -534,16 +544,44 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    if (request.method === "GET" && url.pathname === "/.well-known/x402") {
+      return jsonResponse({
+        ok: true,
+        protocol: "x402",
+        service: "MCPVet",
+        version: VERSION,
+        pricing_model: "freemium",
+        tiers: [
+          {
+            endpoint: "POST /api/audit",
+            price_usd: 0,
+            description: "Free single-manifest MCP security & cross-agent schema audit."
+          },
+          {
+            endpoint: "POST /api/batch",
+            price_usd: 0.002,
+            asset: "USDC",
+            header: "X-PAYMENT",
+            max_manifests: MAX_BATCH,
+            description: "Paid CI batch audit (up to 25 manifests) with SHA-256 compliance receipt."
+          }
+        ]
+      });
+    }
+
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       return jsonResponse({
         ok: true,
         service: "MCPVet",
         version: VERSION,
+        pricing: "freemium",
         description: "Zero-signup MCP server security & cross-agent tool-schema auditor.",
         endpoints: {
           health: "GET /health",
           samples: "GET /samples",
-          audit: "POST /api/audit",
+          audit: "POST /api/audit (free)",
+          batch: "POST /api/batch ($0.002 USDC via X-PAYMENT / x402)",
+          x402: "GET /.well-known/x402",
           badge: "GET /badge.svg?grade=A&score=100&label=MCPVet"
         }
       });
@@ -589,6 +627,65 @@ export default {
       } catch (err) {
         return jsonResponse({ ok: false, error: err.message || "Audit failed." }, 400);
       }
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/batch") {
+      const paymentHeader = (request.headers.get("x-payment") || "").trim();
+      if (!paymentHeader) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: "Payment Required (x402)",
+            x402: {
+              price_usd: 0.002,
+              asset: "USDC",
+              header: "X-PAYMENT",
+              discovery: `${url.origin}/.well-known/x402`,
+              free_single_endpoint: `${url.origin}/api/audit`
+            }
+          },
+          402,
+          { "X-PAYMENT-REQUIRED": "0.002 USDC" }
+        );
+      }
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) {
+        return jsonResponse({ ok: false, error: "Payload exceeds 256KB limit." }, 413);
+      }
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400);
+      }
+      if (!body || !Array.isArray(body.manifests) || body.manifests.length === 0) {
+        return jsonResponse({ ok: false, error: "Body must contain non-empty manifests array." }, 400);
+      }
+      const slice = body.manifests.slice(0, MAX_BATCH);
+      const results = slice.map((item, idx) => {
+        const id = item && typeof item.id === "string" ? item.id : `manifest-${idx + 1}`;
+        try {
+          const report = auditMcpPayload(item, url.origin);
+          return { id, ...report };
+        } catch (err) {
+          return { id, ok: false, verdict: "FAIL", score: 0, grade: "F", error: err.message };
+        }
+      });
+      const passedCount = results.filter((r) => r.verdict === "PASS").length;
+      const failedCount = results.length - passedCount;
+      const receiptPayload = JSON.stringify({ version: VERSION, count: results.length, passedCount, failedCount, scores: results.map((r) => r.score) });
+      const receiptSha256 = await sha256Hex(receiptPayload);
+      return jsonResponse({
+        ok: true,
+        tier: "x402_batch",
+        version: VERSION,
+        audited_count: results.length,
+        passed_count: passedCount,
+        failed_count: failedCount,
+        overall_verdict: failedCount === 0 ? "PASS" : "FAIL",
+        receipt_sha256: receiptSha256,
+        results
+      });
     }
 
     return jsonResponse({ ok: false, error: "Not found." }, 404);
