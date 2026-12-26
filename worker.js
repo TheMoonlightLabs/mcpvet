@@ -1,7 +1,7 @@
 // MCPVet — Zero-signup MCP Server Security & Cross-Agent Tool-Schema Auditor
 // Cloudflare Worker ES Module (zero external dependencies)
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_TOOLS = 100;
 
@@ -171,6 +171,12 @@ export function renderBadgeSvg({ grade = "A", score = 100, label = "MCPVet" } = 
 export function auditMcpPayload(payload, origin = "") {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("Payload must be a JSON object.");
+  }
+
+  const recognizedKeys = ["tools", "mcpServers", "packageJson", "sourceSnippet", "preinstall", "install", "postinstall", "prepare"];
+  const hasRecognized = recognizedKeys.some((k) => payload[k] !== undefined);
+  if (!hasRecognized) {
+    throw new Error("Payload must include at least one recognized MCP field: tools, mcpServers, packageJson, sourceSnippet, or lifecycle hooks.");
   }
 
   const findings = [];
